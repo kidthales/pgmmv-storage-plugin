@@ -12,12 +12,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-upload:
-    name: Build & Upload Release Asset
+  verify:
+    name: Verify & Build Release Asset
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,9 +46,14 @@ jobs:
             const tag = process.env.RELEASE_TAG;
             const pkgVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
             const pluginSrc = fs.readFileSync("plugin.js", "utf8");
-            const match = pluginSrc.match(/^\s*\*\s*@version\s+([^\r\n\s]+)/m);
+            const bannerMatch = pluginSrc.match(/^\s*\/\*\*?![\s\S]*?\*\//);
+            if (!bannerMatch) {
+              console.error("Missing leading preserved banner block in plugin.js");
+              process.exit(1);
+            }
+            const match = bannerMatch[0].match(/^\s*(?:\*\s*)?@version\s+([^\r\n\s]+)/m);
             if (!match) {
-              console.error("Missing @version tag in plugin.js");
+              console.error("Missing @version tag in leading banner of plugin.js");
               process.exit(1);
             }
             const pluginVersion = match[1];
@@ -71,11 +76,33 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: (cd dist && sha256sum "pgmmv-storage-plugin-${RELEASE_TAG}.js" > SHA256SUMS.txt)
 
+      - name: Upload release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  upload:
+    name: Upload Release Assets
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          gh release upload --clobber -- "$RELEASE_TAG" \
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- "$RELEASE_TAG" \
             "dist/pgmmv-storage-plugin-${RELEASE_TAG}.js" \
             "dist/SHA256SUMS.txt"

@@ -74,9 +74,11 @@ export function resolveRealPath(targetPath) {
 }
 
 /**
- * Verify that `outputPath` neither overwrites `inputPath` nor escapes `distDir`.
+ * Verify that `outputPath` neither overwrites `inputPath` nor escapes `distDir`,
+ * and return the canonical resolved output path.
  *
  * @param {{ rootDir: string, inputPath: string, distDir: string, outputPath: string }} paths
+ * @returns {string}
  */
 export function assertSafeOutputPath({ rootDir, inputPath, distDir, outputPath }) {
   const realRoot = resolveRealPath(rootDir);
@@ -105,6 +107,8 @@ export function assertSafeOutputPath({ rootDir, inputPath, distDir, outputPath }
   if (!isInsideDist) {
     throw new Error(`Refusing to write outside dist directory (${distDir}): ${outputPath}`);
   }
+
+  return realOutput;
 }
 
 /**
@@ -137,12 +141,21 @@ export function stripComments(source) {
 
     if (comment.type === 'CommentBlock') {
       // Prettier's Babel parser merges adjacent `/** ... */` blocks via `range`; split at `*/`
-      // boundaries so a leading `/**!` banner never shields an immediately following JSDoc block.
+      // boundaries so a leading `/**!` banner never shields an immediately following JSDoc block
+      // and leading trivia before a secondary `/**!` / `/*!` banner does not hide its prefix.
       let blockStart = start;
       while (blockStart < end) {
-        const closeIdx = source.indexOf('*/', blockStart + 2);
+        const openIdx = source.indexOf('/*', blockStart);
+        if (openIdx === -1 || openIdx >= end) {
+          chunks.push(source.slice(blockStart, end));
+          break;
+        }
+        if (openIdx > blockStart) {
+          chunks.push(source.slice(blockStart, openIdx));
+        }
+        const closeIdx = source.indexOf('*/', openIdx + 2);
         const blockEnd = closeIdx !== -1 && closeIdx + 2 <= end ? closeIdx + 2 : end;
-        const rawBlock = source.slice(blockStart, blockEnd);
+        const rawBlock = source.slice(openIdx, blockEnd);
         if (rawBlock.startsWith('/**!') || rawBlock.startsWith('/*!')) {
           chunks.push(rawBlock);
         } else {
@@ -179,19 +192,20 @@ export async function buildPlugin(options = {}) {
   const defaultOutPath = resolve(distDir, `${unscopedName}-v${pkg.version}.js`);
   const outputPath = options.outputArg ? resolve(cwd, options.outputArg) : defaultOutPath;
 
-  assertSafeOutputPath({ rootDir, inputPath, distDir, outputPath });
+  const realOutput = assertSafeOutputPath({ rootDir, inputPath, distDir, outputPath });
 
   const source = readFileSync(inputPath, 'utf8');
   const stripped = stripComments(source);
   const prettierConfig = await prettier.resolveConfig(inputPath);
   const formatted = await prettier.format(stripped, {
+    trailingComma: 'none',
     ...(prettierConfig ?? {}),
     filepath: inputPath
   });
 
-  mkdirSync(dirname(outputPath), { recursive: true });
-  writeFileSync(outputPath, formatted, 'utf8');
-  return outputPath;
+  mkdirSync(dirname(realOutput), { recursive: true });
+  writeFileSync(realOutput, formatted, 'utf8');
+  return realOutput;
 }
 
 async function main() {

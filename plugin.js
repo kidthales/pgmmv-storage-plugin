@@ -270,7 +270,15 @@
    * @returns {import("@kidthales/pgmmv-types").Agtk['constants']['actionCommands']['commandBehavior']['CommandBehaviorNext']}
    */
   var saveVariable = function (variableObjectId, variableId, instanceId) {
-    var source = resolveSwitchVariableObject(variableObjectId, instanceId);
+    /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']> | import("@kidthales/pgmmv-types").Agtk['constants']['switchVariableObjects']['ProjectCommon'] | import("@kidthales/pgmmv-types").Agtk['constants']['actionCommands']['UnsetObject']} */
+    var source;
+
+    if (isError) {
+      logWarning('plugin deactivated due to previous error - skipping save variable');
+      return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorNext;
+    }
+
+    source = resolveSwitchVariableObject(variableObjectId, instanceId);
 
     if (source === Agtk.constants.actionCommands.UnsetObject) {
       logWarning('save variable: unset variable source');
@@ -301,6 +309,11 @@
       numVal,
       /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['variables']['get']> | null | undefined} */
       variable;
+
+    if (isError) {
+      logWarning('plugin deactivated due to previous error - skipping load variable');
+      return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorNext;
+    }
 
     if (!isInternalDataLoaded) {
       return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorBlock;
@@ -362,7 +375,15 @@
    * @returns {import("@kidthales/pgmmv-types").Agtk['constants']['actionCommands']['commandBehavior']['CommandBehaviorNext']}
    */
   var saveSwitch = function (switchObjectId, switchId, instanceId) {
-    var source = resolveSwitchVariableObject(switchObjectId, instanceId);
+    /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']> | import("@kidthales/pgmmv-types").Agtk['constants']['switchVariableObjects']['ProjectCommon'] | import("@kidthales/pgmmv-types").Agtk['constants']['actionCommands']['UnsetObject']} */
+    var source;
+
+    if (isError) {
+      logWarning('plugin deactivated due to previous error - skipping save switch');
+      return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorNext;
+    }
+
+    source = resolveSwitchVariableObject(switchObjectId, instanceId);
 
     if (source === Agtk.constants.actionCommands.UnsetObject) {
       logWarning('save switch: unset switch source');
@@ -393,6 +414,11 @@
       boolVal,
       /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['switches']['get']> | null | undefined} */
       swtch;
+
+    if (isError) {
+      logWarning('plugin deactivated due to previous error - skipping load switch');
+      return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorNext;
+    }
 
     if (!isInternalDataLoaded) {
       return Agtk.constants.actionCommands.commandBehavior.CommandBehaviorBlock;
@@ -461,19 +487,38 @@
    * @returns {ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']> | import("@kidthales/pgmmv-types").Agtk['constants']['switchVariableObjects']['ProjectCommon'] | import("@kidthales/pgmmv-types").Agtk['constants']['actionCommands']['UnsetObject']}
    */
   var resolveSwitchVariableObject = function (switchVariableObjectId, instanceId) {
-    var instance = Agtk.objectInstances.get(instanceId),
-      pId;
+    /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']> | null | undefined} */
+    var instance,
+      /** @type {ReturnType<NonNullable<ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']>['variables']>['get']> | null | undefined} */
+      pVar,
+      /** @type {number} */
+      pId,
+      /** @type {ReturnType<import("@kidthales/pgmmv-types").Agtk['objectInstances']['get']> | null | undefined} */
+      parentInstance;
 
     switch (switchVariableObjectId) {
       case Agtk.constants.switchVariableObjects.ProjectCommon:
         return switchVariableObjectId;
       case Agtk.constants.switchVariableObjects.SelfObject:
-        return instance;
+        instance = Agtk.objectInstances.get(instanceId);
+        return instance || Agtk.constants.actionCommands.UnsetObject;
       case Agtk.constants.switchVariableObjects.ParentObject:
-        pId = instance.variables.get(Agtk.constants.objects.variables.ParentObjectInstanceIDId).getValue();
+        instance = Agtk.objectInstances.get(instanceId);
+        pVar =
+          instance && instance.variables
+            ? instance.variables.get(Agtk.constants.objects.variables.ParentObjectInstanceIDId)
+            : null;
 
-        if (pId !== Agtk.constants.actionCommands.UnsetObject) {
-          return Agtk.objectInstances.get(pId);
+        if (pVar) {
+          pId = pVar.getValue();
+
+          if (pId !== Agtk.constants.actionCommands.UnsetObject) {
+            parentInstance = Agtk.objectInstances.get(pId);
+
+            if (parentInstance) {
+              return parentInstance;
+            }
+          }
         }
 
         break;
