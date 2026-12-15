@@ -5,13 +5,13 @@ All notable changes to `@kidthales/pgmmv-storage-plugin` are documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - 2026-11-21
+## [0.2.0] - 2026-12-14
 
 Modernizes `@kidthales/pgmmv-storage-plugin` for PGMMV's SpiderMonkey 33 (ES5.1) runtime with strict `@kidthales/pgmmv-types` JSDoc checking, hardened ID/accessor/coercion guards, a canonical `scripts/build.mjs` release bundler, a `node:test` verification suite, CI/publish workflow parity, and self-contained documentation.
 
 ### Added
 
-- **Canonical release bundler (`scripts/build.mjs`, `npm run build`) (`#73`, `#77`)**: Added `buildPlugin`, `stripComments`, `assertSafeOutputPath`, and `resolveRealPath` to emit Prettier-formatted `dist/pgmmv-storage-plugin-v<version>.js` bundles while preserving `/**!` / `/*!` license banners, enforcing `fs.realpathSync` self-overwrite and `dist/` containment guards, preserving ES5.1 §7.3 `LineTerminator` boundaries, and rescanning template literal braces.
+- **Canonical release bundler (`scripts/build.mjs`, `npm run build`) (`#73`, `#77`)**: Added `buildPlugin`, `stripComments`, `assertSafeOutputPath`, and `resolveRealPath` to emit Prettier-formatted `dist/pgmmv-storage-plugin-v<version>.js` bundles while preserving `/**!` / `/*!` license banners, enforcing `fs.realpathSync` self-overwrite and `dist/` containment guards, preserving ES5.1 §7.3 `LineTerminator` boundaries, and extracting `prettier/plugins/babel` AST comment spans.
 - **Automated `node:test` suite (`tests/plugin.test.mjs`, `npm test`) (`#77`)**: Added 24 tests covering `plugin.js` save/load Action Commands, `window.kt.storage`, fractional/out-of-range/null-accessor guards, JSON coercion edge cases, I/O error deactivation, UTF-8 byte-length write polling, `scripts/build.mjs` symlink/containment/scanner edge cases, ESLint ES5 enforcement, and `tsc --noEmit` verification.
 - **Self-contained documentation (`README.md`, `CHANGELOG.md`) (`#77`)**: Removed the nonexistent `kidthales.com/pgmmv/storage-plugin/` link and documented standardized badges, GitHub Releases `.js` installation, `Agtk.settings.projectPath` persistent storage behavior, Project Common vs. Object Instance semantics, all 4 Action Commands, the `window.kt.storage` script API, npm scripts, and this Keep-a-Changelog history.
 

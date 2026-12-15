@@ -974,7 +974,9 @@ test('scripts/build.mjs builds plugin.js preserving /**! banner and stripping JS
 
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const built = fs.readFileSync(outFile, 'utf8');
-    assert.match(built, /^\/\*\*![\s\S]*@version 0\.2\.0[\s\S]*\*\//);
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    const escapedVersion = String(pkg.version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(built, new RegExp(`^\\/\\*\\*![\\s\\S]*@version ${escapedVersion}[\\s\\S]*\\*\\/`));
     assert.doesNotMatch(built, /\/\/\/ <reference/);
     assert.doesNotMatch(built, /noinspection/);
     assert.doesNotMatch(built, /@param/);
@@ -1145,7 +1147,7 @@ test('stripComments preserves ES5.1 §7.3 LineTerminator boundaries across CR, L
   assert.equal(stripComments('var a = 1;\u2029'), 'var a = 1;\u2029');
 });
 
-test('stripComments rescans template literal braces and regex literals without stripping content', () => {
+test('stripComments extracts prettier/plugins/babel AST comment spans while preserving template literal and regex content', () => {
   const input = [
     'var a = `head ${ { k: 1 /* strip */ } } /* keep */ // keep`;',
     'var b = `m1 ${1} /* keep1 */ ${ `nested ${2} /* keep2 */` } // keep3`;',
@@ -1217,7 +1219,7 @@ test('stripComments and buildPlugin handle division after contextual/future-rese
   }
 });
 
-test('stripComments still rescans regex literals after for-of, async await, and generator yield', () => {
+test('stripComments preserves regex literals after for-of, async await, and generator yield via Babel AST spans', () => {
   const input = [
     'for (var x of /a\\/\\*keep\\*\\//g) {} /* strip */',
     'async function f() { return await /b\\/\\*keep\\*\\//g; /* strip */ }',
@@ -1497,5 +1499,158 @@ test('tsc --noEmit rejects invalid @kidthales/pgmmv-types usage under checkJs', 
     assert.match(output, /TS2322/);
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveSwitchVariableObject handles stale/missing instanceId, ParentObject null-accessor fallbacks, and deferred ProjectCommon lookup', () => {
+  const { ProjectCommon, SelfObject, ParentObject } = AGTK_CONSTANTS.switchVariableObjects;
+  const { UnsetObject } = AGTK_CONSTANTS.actionCommands;
+  const { CommandBehaviorNext } = AGTK_CONSTANTS.actionCommands.commandBehavior;
+  const { ParentObjectInstanceIDId } = AGTK_CONSTANTS.objects.variables;
+
+  let objectInstanceGets = 0;
+  const env = createMockEnv({
+    projectVariables: { 1: 10 },
+    instances: {
+      10: { objectId: 100, variables: null },
+      11: { objectId: 101, variables: {} },
+      12: { objectId: 102, variables: { [ParentObjectInstanceIDId]: UnsetObject } },
+      13: { objectId: 103, variables: { [ParentObjectInstanceIDId]: 9999 } }
+    }
+  });
+  const baseGet = env.Agtk.objectInstances.get;
+  env.Agtk.objectInstances.get = (id) => {
+    objectInstanceGets++;
+    return baseGet(id);
+  };
+
+  const plugin = loadPlugin({ Agtk: env.Agtk, cc: env.cc, jsb: env.jsb, window: env.window });
+  plugin.initialize();
+  plugin.update(16);
+
+  // ProjectCommon must not call Agtk.objectInstances.get
+  assert.equal(env.window.kt.storage.saveVariable(ProjectCommon, 1, 999), CommandBehaviorNext);
+  assert.equal(objectInstanceGets, 0);
+
+  // Stale/missing instanceId for SelfObject
+  assert.equal(env.window.kt.storage.saveVariable(SelfObject, 1, 999), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.loadVariable(SelfObject, 1, 999), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.saveSwitch(SelfObject, 1, 999), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.loadSwitch(SelfObject, 1, 999), CommandBehaviorNext);
+
+  // ParentObject fallbacks: missing instance, null variables, missing ParentObjectInstanceIDId, UnsetObject parent, stale parent
+  for (const instanceId of [999, 10, 11, 12, 13]) {
+    assert.equal(env.window.kt.storage.saveVariable(ParentObject, 1, instanceId), CommandBehaviorNext);
+    assert.equal(env.window.kt.storage.loadSwitch(ParentObject, 1, instanceId), CommandBehaviorNext);
+  }
+
+  assert.equal(env.logs.length, 14);
+  for (const msg of env.logs) {
+    assert.match(
+      msg,
+      /\[WARNING\]\[PGMMV Storage Plugin\] (save|load) (variable|switch): unset (variable|switch) source/
+    );
+  }
+});
+
+test('window.kt.storage returns CommandBehaviorNext and logs deactivation warning after IO error', () => {
+  const { ProjectCommon } = AGTK_CONSTANTS.switchVariableObjects;
+  const { CommandBehaviorNext } = AGTK_CONSTANTS.actionCommands.commandBehavior;
+
+  const env = createMockEnv({
+    files: { '/mock/project/kt_store.json': '{}' },
+    fileUtilsOverrides: {
+      getStringFromFile() {
+        return null;
+      }
+    }
+  });
+  const plugin = loadPlugin({ Agtk: env.Agtk, cc: env.cc, jsb: env.jsb, window: env.window });
+  plugin.initialize();
+  plugin.update(16); // Logs failed reading data
+  plugin.update(16); // Logs deactivating plugin
+
+  assert.equal(env.window.kt.storage.saveVariable(ProjectCommon, 1, 1), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.loadVariable(ProjectCommon, 1, 1), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.saveSwitch(ProjectCommon, 1, 1), CommandBehaviorNext);
+  assert.equal(env.window.kt.storage.loadSwitch(ProjectCommon, 1, 1), CommandBehaviorNext);
+
+  assert.deepEqual(env.logs.slice(2), [
+    '[WARNING][PGMMV Storage Plugin] plugin deactivated due to previous error - skipping save variable',
+    '[WARNING][PGMMV Storage Plugin] plugin deactivated due to previous error - skipping load variable',
+    '[WARNING][PGMMV Storage Plugin] plugin deactivated due to previous error - skipping save switch',
+    '[WARNING][PGMMV Storage Plugin] plugin deactivated due to previous error - skipping load switch'
+  ]);
+});
+
+test('buildPlugin defaults trailingComma to none without .prettierrc, writes canonical realOutput, and splits merged CommentBlock trivia', async () => {
+  const merged = [
+    '/**!',
+    ' * @license A',
+    ' */',
+    '/**!',
+    ' * @license B',
+    ' */',
+    '/**',
+    ' * @description strip me',
+    ' */',
+    '/**!',
+    ' * @license C',
+    ' */',
+    'var x = 1;'
+  ].join('\n');
+
+  const stripped = stripComments(merged);
+  assert.match(stripped, /@license A/);
+  assert.match(stripped, /@license B/);
+  assert.match(stripped, /@license C/);
+  assert.doesNotMatch(stripped, /@description strip me/);
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pgmmv-build-parity-'));
+  try {
+    const distDir = path.join(tempRoot, 'dist');
+    const realSub = path.join(distDir, 'real-sub');
+    const aliasSub = path.join(distDir, 'alias-sub');
+    fs.mkdirSync(realSub, { recursive: true });
+    fs.symlinkSync(realSub, aliasSub, process.platform === 'win32' ? 'junction' : 'dir');
+
+    fs.writeFileSync(
+      path.join(tempRoot, 'package.json'),
+      JSON.stringify({ name: '@kidthales/parity-plugin', version: '0.2.0' }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(tempRoot, 'plugin.js'),
+      [
+        '/**! @license MIT */',
+        'var obj = {',
+        "  alpha: 'a-very-long-value-to-force-multiline-formatting-in-prettier',",
+        "  beta: 'another-very-long-value-to-force-multiline-formatting-in-prettier'",
+        '};',
+        'void obj;'
+      ].join('\n'),
+      'utf8'
+    );
+
+    const safePath = assertSafeOutputPath({
+      rootDir: tempRoot,
+      inputPath: path.join(tempRoot, 'plugin.js'),
+      distDir,
+      outputPath: path.join(aliasSub, 'bundle.js')
+    });
+    const expectedRealOut = path.join(fs.realpathSync(realSub), 'bundle.js');
+    assert.equal(safePath, expectedRealOut);
+
+    const outPath = await buildPlugin({
+      rootDir: tempRoot,
+      cwd: tempRoot,
+      outputArg: path.join('dist', 'alias-sub', 'bundle.js')
+    });
+    assert.equal(outPath, expectedRealOut);
+
+    const built = fs.readFileSync(outPath, 'utf8');
+    assert.doesNotMatch(built, /formatting-in-prettier',/);
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
